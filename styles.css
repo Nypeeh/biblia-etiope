@@ -633,6 +633,55 @@ mark.hl {
   border-color: var(--gold);
   color: #FDF5E4;
 }
+.chap-nav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.chap-select {
+  flex: 1;
+  min-width: 190px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.inbook-search {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.inbook-search input {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--ink);
+  font-size: 14px;
+  font-family: inherit;
+}
+.source-pill {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 11.8px;
+  font-weight: 600;
+  color: #F6DFAA;
+  background: rgba(255, 248, 232, 0.12);
+  border: 1px solid rgba(223, 190, 116, 0.42);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
 
 .reading-paper {
   background: var(--bg-elev);

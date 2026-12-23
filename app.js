@@ -1,8 +1,14 @@
 (function () {
-  const ALL_BOOKS = [...(window.ETH_EXCLUSIVE || []), ...(window.ETH_CATALOG_REST || [])].sort((a, b) => a.num - b.num);
+  const CATALOG = (window.ETH_CATALOG || []).slice().sort((a, b) => a.num - b.num);
+  const STATS = window.ETH_STATS || { total_books: 88, full_text_books: 73, total_chapters: 1524, total_verses: 37863, total_words: 889811 };
   const CONNECTIONS = window.ETH_CONNECTIONS || [];
   const PLAN30 = window.ETH_PLAN30 || [];
   const PDFS = window.ETH_PDFS || [];
+
+  const bookCache = {};
+  let searchIndexCache = null;
+  let searchIndexPromise = null;
+  let deepScanAbort = 0;
 
   const STORE_KEYS = {
     theme: 'eth88_theme',
@@ -20,6 +26,11 @@
     activeBookId: null,
     activeChapId: null,
     highlightTerm: '',
+    inBookQuery: '',
+    loadingBook: false,
+    deepResults: null,
+    deepScanning: false,
+    deepProgress: 0,
     theme: localStorage.getItem(STORE_KEYS.theme) || 'pergamino',
     fontSize: parseInt(localStorage.getItem(STORE_KEYS.size) || '18', 10),
     lineHeight: parseFloat(localStorage.getItem(STORE_KEYS.lh) || '1.78'),
@@ -31,6 +42,10 @@
   const root = document.getElementById('app-root');
   const searchInput = document.getElementById('search-input');
   const searchClear = document.getElementById('search-clear');
+
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString('es-ES');
+  }
 
   function applyPrefs() {
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -70,45 +85,136 @@
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   }
 
-  function runSearch(q) {
+  async function loadBook(bookId) {
+    if (bookCache[bookId]) return bookCache[bookId];
+    const resp = await fetch(`books/${encodeURIComponent(bookId)}.json`);
+    if (!resp.ok) throw new Error('No se pudo cargar el libro');
+    const data = await resp.json();
+    bookCache[bookId] = data;
+    return data;
+  }
+
+  async function loadSearchIndex() {
+    if (searchIndexCache) return searchIndexCache;
+    if (!searchIndexPromise) {
+      searchIndexPromise = fetch('search-index.json')
+        .then(r => r.ok ? r.json() : {})
+        .then(d => { searchIndexCache = d; return d; })
+        .catch(() => ({}));
+    }
+    return searchIndexPromise;
+  }
+
+  async function runInstantSearch(q) {
     const nq = normalize(q).trim();
     if (!nq) return [];
+    const idx = await loadSearchIndex();
     const results = [];
-    const orderedBooks = [...ALL_BOOKS].sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.exclusive ? 1 : 0) - (a.exclusive ? 1 : 0) || a.num - b.num);
-    for (const book of orderedBooks) {
-      let bookMatched = false;
-      for (const ch of book.chapters) {
-        for (const [vnum, vtext] of ch.verses) {
-          if (normalize(vtext).includes(nq) || normalize(ch.title).includes(nq) || normalize(ch.note).includes(nq)) {
-            results.push({
-              bookId: book.id,
-              bookTitle: book.title,
-              bookNum: book.num,
-              chapId: ch.id,
-              chapTitle: ch.title,
-              ref: `${book.title} · ${vnum}`,
-              snippet: normalize(vtext).includes(nq) ? vtext : ch.note
-            });
-            bookMatched = true;
-            break;
-          }
-        }
-        if (results.length >= 40) break;
-      }
-      if (!bookMatched && (normalize(book.title).includes(nq) || normalize(book.summary).includes(nq) || normalize(book.geez).includes(nq))) {
+    const seen = new Set();
+
+    // 1. Exact or prefix/substring match against pre-built inverted index of all 88 books
+    const keys = Object.keys(idx);
+    const matchingKeys = keys.filter(k => k === nq || k.startsWith(nq) || nq.includes(k));
+    // Prefer exact key first
+    matchingKeys.sort((a, b) => (a === nq ? -1 : b === nq ? 1 : a.length - b.length));
+    for (const k of matchingKeys) {
+      for (const hit of idx[k]) {
+        const [bnum, bid, btitle, cid, ctitle, vn, snip] = hit;
+        const uniq = `${bid}::${cid}`;
+        if (seen.has(uniq)) continue;
+        // If multi-word or exact filter, prefer snippet containing full nq when exact match exists
+        if (matchingKeys[0] !== nq && !normalize(snip).includes(nq) && !normalize(btitle).includes(nq)) continue;
+        seen.add(uniq);
         results.push({
-          bookId: book.id,
-          bookTitle: book.title,
-          bookNum: book.num,
-          chapId: book.chapters[0].id,
-          chapTitle: book.chapters[0].title,
-          ref: `Libro ${book.num} · ${book.geez}`,
-          snippet: book.summary
+          bookId: bid, bookTitle: btitle, bookNum: bnum,
+          chapId: cid, chapTitle: ctitle,
+          ref: `${btitle} · v. ${vn}`, snippet: snip
         });
+        if (results.length >= 40) break;
       }
       if (results.length >= 40) break;
     }
+
+    // 2. Match any already-cached books' full chapters in memory
+    for (const bid of Object.keys(bookCache)) {
+      const bk = bookCache[bid];
+      for (const ch of bk.chapters) {
+        const uniq = `${bid}::${ch.id}`;
+        if (seen.has(uniq)) continue;
+        const hitV = ch.verses.find(([, vt]) => normalize(vt).includes(nq));
+        if (hitV) {
+          seen.add(uniq);
+          results.push({
+            bookId: bid, bookTitle: bk.title, bookNum: bk.num,
+            chapId: ch.id, chapTitle: ch.title,
+            ref: `${bk.title} · v. ${hitV[0]}`,
+            snippet: hitV[1].length > 210 ? hitV[1].slice(0, 207) + '…' : hitV[1]
+          });
+          if (results.length >= 45) break;
+        }
+      }
+    }
+
+    // 3. Match catalog metadata (book titles, ge'ez names, summaries)
+    const orderedCat = [...CATALOG].sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || a.num - b.num);
+    for (const b of orderedCat) {
+      if (normalize(b.title).includes(nq) || normalize(b.summary).includes(nq) || normalize(b.geez).includes(nq)) {
+        const uniq = `${b.id}::c1`;
+        if (!seen.has(uniq)) {
+          seen.add(uniq);
+          results.push({
+            bookId: b.id, bookTitle: b.title, bookNum: b.num,
+            chapId: 'c1', chapTitle: `${b.title} (${b.chapterCount} caps.)`,
+            ref: `Libro #${b.num} · ${b.geez}`, snippet: b.summary
+          });
+        }
+      }
+    }
     return results;
+  }
+
+  async function runDeepScanAll88(q) {
+    const nq = normalize(q).trim();
+    if (!nq || nq.length < 2) return;
+    const scanId = ++deepScanAbort;
+    state.deepScanning = true;
+    state.deepProgress = 0;
+    state.deepResults = [];
+    render();
+
+    const ordered = [...CATALOG].sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.exclusive ? 1 : 0) - (a.exclusive ? 1 : 0) || a.num - b.num);
+    const hits = [];
+    const batchSize = 10;
+    for (let i = 0; i < ordered.length; i += batchSize) {
+      if (scanId !== deepScanAbort) return;
+      const slice = ordered.slice(i, i + batchSize);
+      await Promise.all(slice.map(async (meta) => {
+        try {
+          const bk = await loadBook(meta.id);
+          for (const ch of bk.chapters) {
+            const hitV = ch.verses.find(([, vt]) => normalize(vt).includes(nq));
+            if (hitV) {
+              hits.push({
+                bookId: bk.id, bookTitle: bk.title, bookNum: bk.num,
+                chapId: ch.id, chapTitle: ch.title,
+                ref: `${bk.title} · v. ${hitV[0]}`,
+                snippet: hitV[1].length > 220 ? hitV[1].slice(0, 217) + '…' : hitV[1]
+              });
+              if (hits.length >= 80) break;
+            }
+          }
+        } catch (_) {}
+      }));
+      state.deepProgress = Math.min(ordered.length, i + batchSize);
+      state.deepResults = hits.slice(0, 60);
+      if (scanId === deepScanAbort) render();
+      if (hits.length >= 60) break;
+    }
+    if (scanId === deepScanAbort) {
+      state.deepScanning = false;
+      state.deepProgress = ordered.length;
+      render();
+    }
   }
 
   function setNavActive(tab) {
@@ -117,37 +223,68 @@
     });
   }
 
-  function openBook(bookId, chapId, hlTerm) {
-    const book = ALL_BOOKS.find(b => b.id === bookId);
-    if (!book) return;
-    state.activeBookId = book.id;
-    state.activeChapId = chapId || book.chapters[0].id;
+  async function openBook(bookId, chapId, hlTerm) {
+    const meta = CATALOG.find(b => b.id === bookId);
+    if (!meta) return;
+    state.activeBookId = meta.id;
+    state.activeChapId = chapId || null;
     state.highlightTerm = hlTerm || '';
+    state.inBookQuery = '';
     setNavActive('');
+    if (!bookCache[bookId]) {
+      state.loadingBook = true;
+      render();
+      try {
+        await loadBook(bookId);
+      } catch (err) {
+        state.loadingBook = false;
+        root.innerHTML = `<div class="reading-paper" style="text-align:center;padding:32px;">
+          <h3 class="font-display">No pudimos cargar el libro</h3>
+          <p style="color:var(--ink-soft);">Comprueba tu conexión a internet e inténtalo de nuevo.</p>
+          <button class="btn-primary" id="btn-retry-bk">Reintentar</button>
+        </div>`;
+        document.getElementById('btn-retry-bk').onclick = () => openBook(bookId, chapId, hlTerm);
+        return;
+      }
+      state.loadingBook = false;
+    }
+    const bk = bookCache[bookId];
+    if (!state.activeChapId || !bk.chapters.some(c => c.id === state.activeChapId)) {
+      state.activeChapId = bk.chapters[0].id;
+    }
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  function renderSearchResults() {
-    const res = runSearch(state.query);
+  async function renderSearchView() {
+    const q = state.query.trim();
+    const res = state.deepResults !== null ? state.deepResults : await runInstantSearch(q);
+    if (state.query.trim() !== q) return; // stale async
     let html = `
-      <div class="search-results-head">
-        <div><strong>${res.length} pasajes encontrados</strong> para «${escHtml(state.query)}» en los 88 libros</div>
-        <button class="btn-outline" id="btn-clear-res">Volver al catálogo</button>
+      <div class="search-results-head" style="flex-wrap:wrap;gap:8px;">
+        <div>
+          <strong>${res.length} pasajes encontrados</strong> para «${escHtml(q)}»
+          ${state.deepScanning ? `<span style="margin-left:8px;color:var(--burgundy);font-weight:700;">Buscando en ${state.deepProgress}/88 libros...</span>` : ''}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${!state.deepScanning && state.deepResults === null ? `<button class="btn-gold" style="padding:6px 12px;font-size:13px;" id="btn-deep-scan">⌕ Buscar en los ${fmtNum(STATS.total_verses)} versículos</button>` : ''}
+          <button class="btn-outline" style="padding:6px 12px;font-size:13px;" id="btn-clear-res">Volver al catálogo</button>
+        </div>
       </div>
     `;
-    if (!res.length) {
-      html += `<div class="reading-paper" style="text-align:center;padding:32px;">
-        <h3 class="font-display" style="font-size:26px;margin:0 0 8px;">Sin coincidencias exactas</h3>
-        <p style="color:var(--ink-soft);">Prueba con palabras como <strong>Vigilantes</strong>, <strong>Nefilim</strong>, <strong>Enoc</strong>, <strong>Emzara</strong>, <strong>Judas</strong>, <strong>Abismo</strong> o <strong>Isaías</strong>.</p>
+    if (!res.length && !state.deepScanning) {
+      html += `<div class="reading-paper" style="text-align:center;padding:30px;">
+        <h3 class="font-display" style="font-size:26px;margin:0 0 8px;">¿Palabra poco común?</h3>
+        <p style="color:var(--ink-soft);margin-bottom:14px;">Pulsa el botón para explorar en tiempo real los <strong>${fmtNum(STATS.total_verses)} versículos</strong> completos de los 88 libros.</p>
+        <button class="btn-gold" id="btn-deep-scan-empty">⌕ Explorar los 88 libros completos por «${escHtml(q)}»</button>
       </div>`;
     } else {
       for (const r of res) {
         html += `
           <div class="search-result-card" data-open-book="${r.bookId}" data-open-chap="${r.chapId}">
             <div class="sr-meta">Libro #${r.bookNum} · ${escHtml(r.ref)}</div>
-            <h4 class="sr-title">${highlightText(r.chapTitle, state.query)}</h4>
-            <p class="sr-snippet">${highlightText(r.snippet, state.query)}</p>
+            <h4 class="sr-title">${highlightText(r.chapTitle, q)}</h4>
+            <p class="sr-snippet">${highlightText(r.snippet, q)}</p>
           </div>
         `;
       }
@@ -155,44 +292,48 @@
     root.innerHTML = html;
     const clr = document.getElementById('btn-clear-res');
     if (clr) clr.onclick = () => {
-      state.query = '';
-      searchInput.value = '';
-      searchClear.classList.remove('show');
+      deepScanAbort++;
+      state.query = ''; state.deepResults = null; state.deepScanning = false;
+      searchInput.value = ''; searchClear.classList.remove('show');
       render();
     };
+    const ds1 = document.getElementById('btn-deep-scan');
+    if (ds1) ds1.onclick = () => runDeepScanAll88(q);
+    const ds2 = document.getElementById('btn-deep-scan-empty');
+    if (ds2) ds2.onclick = () => runDeepScanAll88(q);
     root.querySelectorAll('[data-open-book]').forEach(el => {
-      el.onclick = () => openBook(el.dataset.openBook, el.dataset.openChap, state.query);
+      el.onclick = () => openBook(el.dataset.openBook, el.dataset.openChap, q);
     });
   }
 
   function renderBiblioteca() {
     const counts = {
-      todos: ALL_BOOKS.length,
-      exclusivos: ALL_BOOKS.filter(b => b.exclusive).length,
-      AT: ALL_BOOKS.filter(b => b.group === 'AT').length,
-      NT: ALL_BOOKS.filter(b => b.group === 'NT').length,
-      TEXTOS: ALL_BOOKS.filter(b => b.group === 'TEXTOS').length
+      todos: CATALOG.length,
+      exclusivos: CATALOG.filter(b => b.exclusive).length,
+      AT: CATALOG.filter(b => b.group === 'AT').length,
+      NT: CATALOG.filter(b => b.group === 'NT').length,
+      TEXTOS: CATALOG.filter(b => b.group === 'TEXTOS').length
     };
 
-    let filtered = ALL_BOOKS;
-    if (state.filter === 'exclusivos') filtered = ALL_BOOKS.filter(b => b.exclusive);
-    else if (state.filter === 'AT') filtered = ALL_BOOKS.filter(b => b.group === 'AT');
-    else if (state.filter === 'NT') filtered = ALL_BOOKS.filter(b => b.group === 'NT');
-    else if (state.filter === 'TEXTOS') filtered = ALL_BOOKS.filter(b => b.group === 'TEXTOS');
+    let filtered = CATALOG;
+    if (state.filter === 'exclusivos') filtered = CATALOG.filter(b => b.exclusive);
+    else if (state.filter === 'AT') filtered = CATALOG.filter(b => b.group === 'AT');
+    else if (state.filter === 'NT') filtered = CATALOG.filter(b => b.group === 'NT');
+    else if (state.filter === 'TEXTOS') filtered = CATALOG.filter(b => b.group === 'TEXTOS');
 
-    const featuredFirst = state.filter === 'todos'
+    const ordered = state.filter === 'todos'
       ? [...filtered.filter(b => b.featured), ...filtered.filter(b => !b.featured)]
       : filtered;
 
     let html = `
       <div class="hero-banner">
-        <div class="hero-eyebrow">~ ETHIOPICA · CANON DE LOS 88 LIBROS ~</div>
-        <h2>Biblioteca Interactiva de la Biblia Etíope Completa</h2>
-        <p>Explora los 88 libros del canon etíope en español claro, con lectura estructurada y notas históricas para Enoc, Jubileos, La Ascensión de Isaías, 1–3 Meqabyan, 4 Baruc y los textos antiguos vinculados.</p>
+        <div class="hero-eyebrow">~ ETHIOPICA · CANON DE LOS 88 LIBROS EN ESPAÑOL ~</div>
+        <h2>Biblioteca Interactiva Completa · ${fmtNum(STATS.total_chapters)} Capítulos</h2>
+        <p>Lee y busca en español sobre <strong>${fmtNum(STATS.total_verses)} versículos</strong> (más de ${fmtNum(STATS.total_words)} palabras): los 66 libros canónicos íntegros, deuterocanónicos completos, <strong>1 Enoc (108 capítulos)</strong>, <strong>Jubileos (50 capítulos)</strong>, Ascensión de Isaías, 4 Baruc, 4 Esdras y textos propios de la tradición etíope.</p>
         <div class="hero-stats">
-          <div class="hero-stat"><strong>46</strong> Antiguo Testamento</div>
-          <div class="hero-stat"><strong>35</strong> Nuevo Testamento</div>
-          <div class="hero-stat"><strong>7</strong> Textos Antiguos</div>
+          <div class="hero-stat"><strong>88</strong> Libros (${STATS.full_text_books} texto íntegro)</div>
+          <div class="hero-stat"><strong>${fmtNum(STATS.total_chapters)}</strong> Capítulos</div>
+          <div class="hero-stat"><strong>${fmtNum(STATS.total_verses)}</strong> Versículos</div>
           <div class="hero-stat"><strong>8 PDFs</strong> A4 y Carta</div>
         </div>
       </div>
@@ -207,13 +348,13 @@
 
       <div class="section-head">
         <h3>${state.filter === 'todos' ? 'Libros Exclusivos Destacados y Catálogo Completo' : 'Libros en esta sección'}</h3>
-        <span>Mostrando ${featuredFirst.length} de 88 libros</span>
+        <span>Mostrando ${ordered.length} de 88 libros</span>
       </div>
 
       <div class="books-grid">
     `;
 
-    for (const b of featuredFirst) {
+    for (const b of ordered) {
       html += `
         <article class="book-card ${b.featured ? 'featured' : ''}" data-book="${b.id}">
           <div class="book-top">
@@ -221,11 +362,11 @@
             <span class="book-badge ${b.exclusive ? 'excl' : ''}">${escHtml(b.badge)}</span>
           </div>
           <h4 class="book-title">${escHtml(b.title)}</h4>
-          <div class="book-geez">${escHtml(b.geez)} · ${escHtml(b.era)}</div>
+          <div class="book-geez">${escHtml(b.geez)} · ${fmtNum(b.verseCount)} versículos</div>
           <p class="book-desc">${escHtml(b.summary)}</p>
           <div class="book-foot">
-            <span>${b.chapters.length} ${b.chapters.length === 1 ? 'sección' : 'secciones'} de lectura</span>
-            <span>Abrir lectura →</span>
+            <span>${b.chapterCount} ${b.chapterCount === 1 ? 'capítulo' : 'capítulos'} · ${b.fullText ? 'Texto íntegro' : 'Edición comentada'}</span>
+            <span>Leer libro →</span>
           </div>
         </article>
       `;
@@ -242,21 +383,84 @@
   }
 
   function renderReader() {
-    const book = ALL_BOOKS.find(b => b.id === state.activeBookId);
+    if (state.loadingBook) {
+      root.innerHTML = `<div class="reader-shell"><div class="reading-paper" style="text-align:center;padding:44px;">
+        <div style="font-size:13px;letter-spacing:1.4px;text-transform:uppercase;color:var(--gold);font-weight:700;">CARGANDO MANUSCRITO...</div>
+        <h3 class="font-display" style="font-size:28px;margin:8px 0;">Abriendo texto completo capítulo por capítulo</h3>
+      </div></div>`;
+      return;
+    }
+    const book = bookCache[state.activeBookId];
     if (!book) { state.activeBookId = null; render(); return; }
     const chapIdx = Math.max(0, book.chapters.findIndex(c => c.id === state.activeChapId));
     const chap = book.chapters[chapIdx] || book.chapters[0];
     const favKey = `${book.id}::${chap.id}`;
     const existingFav = state.favs.find(f => f.key === favKey);
 
+    // Optional in-book instant search results
+    let inBookMatchesHtml = '';
+    const ibq = normalize(state.inBookQuery).trim();
+    if (ibq.length >= 2) {
+      const mList = [];
+      for (const c of book.chapters) {
+        for (const [vn, vt] of c.verses) {
+          if (normalize(vt).includes(ibq)) {
+            mList.push({ cid: c.id, ctitle: c.title, vn, vt });
+            if (mList.length >= 25) break;
+          }
+        }
+        if (mList.length >= 25) break;
+      }
+      inBookMatchesHtml = `
+        <div class="note-box" style="margin:0 0 12px;border-color:var(--gold);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="font-size:13px;">${mList.length} resultados en ${escHtml(book.title)} para «${escHtml(state.inBookQuery)}»</strong>
+            <button class="btn-outline" style="padding:3px 9px;font-size:12px;" id="btn-clear-ibq">Cerrar</button>
+          </div>
+          ${mList.length ? mList.map(m => `
+            <div style="padding:7px 9px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13.5px;" data-jump-ib="${m.cid}">
+              <strong style="color:var(--gold);">${escHtml(m.ctitle)} · v.${escHtml(m.vn)}:</strong> ${highlightText(m.vt.length > 165 ? m.vt.slice(0, 162) + '…' : m.vt, state.inBookQuery)}
+            </div>
+          `).join('') : '<div style="font-size:13.5px;color:var(--ink-soft);">Sin coincidencias en este libro.</div>'}
+        </div>
+      `;
+    }
+
+    // Build chapter selector (compact pills for <=10 chapters, grouped select + prev/next for >10 chapters)
+    let chapNavHtml = '';
+    if (book.chapters.length <= 10) {
+      chapNavHtml = `
+        <div class="chapter-tabs">
+          ${book.chapters.map((c, idx) => `
+            <button class="chap-pill ${c.id === chap.id ? 'active' : ''}" data-chap="${c.id}">
+              ${escHtml(c.label || ('Cap. ' + (idx + 1)))}
+            </button>
+          `).join('')}
+        </div>
+      `;
+    } else {
+      chapNavHtml = `
+        <div class="chap-nav-bar">
+          <button class="ctrl-btn" id="btn-top-prev" ${chapIdx === 0 ? 'disabled style="opacity:0.45;"' : ''}>← Ant.</button>
+          <select class="chap-select" id="chap-select" aria-label="Elegir capítulo">
+            ${book.chapters.map(c => `<option value="${c.id}" ${c.id === chap.id ? 'selected' : ''}>${escHtml(c.title)} (${c.verses.length} vv.)</option>`).join('')}
+          </select>
+          <button class="ctrl-btn" id="btn-top-next" ${chapIdx >= book.chapters.length - 1 ? 'disabled style="opacity:0.45;"' : ''}>Sig. →</button>
+        </div>
+      `;
+    }
+
+    const activeHL = state.inBookQuery.trim().length >= 2 ? state.inBookQuery : state.highlightTerm;
+
     let html = `
       <div class="reader-shell">
         <button class="reader-back" id="btn-back-lib">← Volver a la Biblioteca de 88 Libros</button>
 
         <div class="reader-header">
-          <div class="eyebrow">LIBRO ${String(book.num).padStart(2, '0')} · ${escHtml(book.badge)}</div>
+          <div class="eyebrow">LIBRO ${String(book.num).padStart(2, '0')} · ${book.chapterCount} CAPÍTULOS · ${fmtNum(book.verseCount)} VERSÍCULOS</div>
           <h2>${escHtml(book.title)}</h2>
           <div class="sub">Nombre tradicional en ge'ez: ${escHtml(book.geez)} · ${escHtml(book.era)}</div>
+          <div class="source-pill">✦ ${escHtml(book.source)}</div>
         </div>
 
         <div class="reader-toolbar">
@@ -278,28 +482,28 @@
           </div>
         </div>
 
-        <div class="chapter-tabs">
-          ${book.chapters.map((c, idx) => `
-            <button class="chap-pill ${c.id === chap.id ? 'active' : ''}" data-chap="${c.id}">
-              ${idx + 1}. ${escHtml(c.title.length > 34 ? c.title.slice(0, 34) + '…' : c.title)}
-            </button>
-          `).join('')}
+        <div class="inbook-search">
+          <input id="inbook-input" type="search" value="${escHtml(state.inBookQuery)}" placeholder="Buscar cualquier palabra dentro de ${escHtml(book.title)} (${book.chapterCount} caps.)..." />
+          <button class="btn-outline" id="btn-inbook-go" style="padding:7px 12px;font-size:13px;">Buscar</button>
         </div>
+        ${inBookMatchesHtml}
+
+        ${chapNavHtml}
 
         <article class="reading-paper">
           <div class="reading-section-label">${escHtml(chap.section)}</div>
-          <h3 class="reading-chapter-title">${highlightText(chap.title, state.highlightTerm)}</h3>
+          <h3 class="reading-chapter-title">${highlightText(chap.title, activeHL)}</h3>
           ${chap.verses.map(([vn, vt]) => `
-            <p class="verse-p"><span class="verse-num">${escHtml(vn)}</span>${highlightText(vt, state.highlightTerm)}</p>
+            <p class="verse-p"><span class="verse-num">${escHtml(vn)}</span>${highlightText(vt, activeHL)}</p>
           `).join('')}
 
           <div class="hist-note">
             <div class="hist-note-title">✦ Nota Histórica y Contexto Canónico</div>
-            <p>${highlightText(chap.note, state.highlightTerm)}</p>
+            <p>${highlightText(chap.note, activeHL)}</p>
           </div>
 
           <div class="note-box">
-            <div style="font-size:13px;font-weight:700;margin-bottom:6px;">✎ Mis notas personales en este pasaje</div>
+            <div style="font-size:13px;font-weight:700;margin-bottom:6px;">✎ Mis notas personales en este capítulo</div>
             <textarea id="chap-note-input" placeholder="Escribe aquí tus observaciones, versículos relacionados o preguntas de estudio...">${existingFav ? escHtml(existingFav.note || '') : ''}</textarea>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;">
               <span style="font-size:12px;color:var(--ink-soft);">Se guarda automáticamente en este dispositivo</span>
@@ -308,15 +512,15 @@
           </div>
 
           <div style="display:flex;justify-content:space-between;margin-top:20px;gap:10px;">
-            ${chapIdx > 0 ? `<button class="btn-outline" id="btn-prev-chap">← Sección anterior</button>` : `<span></span>`}
-            ${chapIdx < book.chapters.length - 1 ? `<button class="btn-primary" id="btn-next-chap">Siguiente sección →</button>` : `<button class="btn-outline" id="btn-done-lib">Volver a los 88 Libros</button>`}
+            ${chapIdx > 0 ? `<button class="btn-outline" id="btn-prev-chap">← Capítulo anterior</button>` : `<span></span>`}
+            ${chapIdx < book.chapters.length - 1 ? `<button class="btn-primary" id="btn-next-chap">Siguiente capítulo →</button>` : `<button class="btn-outline" id="btn-done-lib">Volver a los 88 Libros</button>`}
           </div>
         </article>
       </div>
     `;
     root.innerHTML = html;
 
-    document.getElementById('btn-back-lib').onclick = () => { state.activeBookId = null; state.highlightTerm = ''; setNavActive(state.tab); render(); };
+    document.getElementById('btn-back-lib').onclick = () => { state.activeBookId = null; state.highlightTerm = ''; state.inBookQuery = ''; setNavActive(state.tab); render(); };
     root.querySelectorAll('[data-set-theme]').forEach(b => {
       b.onclick = () => { state.theme = b.dataset.setTheme; applyPrefs(); render(); };
     });
@@ -331,6 +535,23 @@
       b.onclick = () => { state.activeChapId = b.dataset.chap; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
     });
 
+    const sel = document.getElementById('chap-select');
+    if (sel) sel.onchange = () => { state.activeChapId = sel.value; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    const tPrev = document.getElementById('btn-top-prev');
+    if (tPrev && chapIdx > 0) tPrev.onclick = () => { state.activeChapId = book.chapters[chapIdx - 1].id; render(); };
+    const tNext = document.getElementById('btn-top-next');
+    if (tNext && chapIdx < book.chapters.length - 1) tNext.onclick = () => { state.activeChapId = book.chapters[chapIdx + 1].id; render(); };
+
+    const ibInput = document.getElementById('inbook-input');
+    const ibGo = document.getElementById('btn-inbook-go');
+    if (ibGo) ibGo.onclick = () => { state.inBookQuery = ibInput.value; render(); };
+    if (ibInput) ibInput.onkeydown = (ev) => { if (ev.key === 'Enter') { state.inBookQuery = ibInput.value; render(); } };
+    const ibClr = document.getElementById('btn-clear-ibq');
+    if (ibClr) ibClr.onclick = () => { state.inBookQuery = ''; render(); };
+    root.querySelectorAll('[data-jump-ib]').forEach(el => {
+      el.onclick = () => { state.activeChapId = el.dataset.jumpIb; state.highlightTerm = state.inBookQuery; state.inBookQuery = ''; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    });
+
     function saveFavorite(customNote) {
       const idx = state.favs.findIndex(f => f.key === favKey);
       const item = {
@@ -339,7 +560,7 @@
         bookTitle: book.title,
         chapId: chap.id,
         chapTitle: chap.title,
-        quote: `${chap.verses[0][0]} — ${chap.verses[0][1]}`,
+        quote: `${chap.verses[0][0]} — ${chap.verses[0][1].slice(0, 180)}`,
         note: customNote,
         savedAt: new Date().toLocaleDateString('es-ES')
       };
@@ -354,8 +575,7 @@
       if (existingFav) {
         state.favs = state.favs.filter(f => f.key !== favKey);
         localStorage.setItem(STORE_KEYS.favs, JSON.stringify(state.favs));
-        updateBadges();
-        render();
+        updateBadges(); render();
       } else {
         saveFavorite(document.getElementById('chap-note-input').value.trim());
       }
@@ -377,7 +597,7 @@
       <div class="hero-banner">
         <div class="hero-eyebrow">MAPA DE CONEXIONES OCULTAS</div>
         <h2>Pasajes de tu Biblia que señalan a los Libros Etíopes</h2>
-        <p>Toca cualquier tarjeta para abrir directamente el pasaje original en 1 Enoc, Jubileos o La Ascensión de Isaías con su nota histórica completa.</p>
+        <p>Toca cualquier tarjeta para abrir directamente el capítulo completo en 1 Enoc, Jubileos o La Ascensión de Isaías con su nota histórica.</p>
       </div>
       <div class="conn-grid">
         ${CONNECTIONS.map(c => `
@@ -404,7 +624,7 @@
       <div class="hero-banner">
         <div class="hero-eyebrow">ESTACIÓN DE DESCARGA · SIN CONEXIÓN</div>
         <h2>8 PDFs Editoriales Listos para Leer o Imprimir (A4 y Carta)</h2>
-        <p>Descarga la obra principal y los 3 bonos históricos en el tamaño de papel de tu preferencia. Todos incluyen portada en burdeos y oro, grabados editoriales y tipografía cómoda.</p>
+        <p>Descarga la edición ampliada con <strong>1 Enoc completo (108 capítulos)</strong>, textos exclusivos comentados y los 3 bonos históricos en A4 o Carta.</p>
       </div>
       ${PDFS.map(p => `
         <div class="pdf-card">
@@ -433,7 +653,7 @@
       html += `
         <div class="reading-paper" style="text-align:center;padding:34px;">
           <h3 class="font-display" style="font-size:26px;margin:0 0 8px;">Aún no has guardado pasajes</h3>
-          <p style="color:var(--ink-soft);margin-bottom:16px;">Abre cualquier libro —por ejemplo <strong>1 Enoc</strong> o <strong>Jubileos</strong>— y toca <em>«☆ Guardar Favorito»</em> para añadir tus pasajes y notas.</p>
+          <p style="color:var(--ink-soft);margin-bottom:16px;">Abre cualquier libro —por ejemplo <strong>1 Enoc (108 caps.)</strong> o <strong>Jubileos (50 caps.)</strong>— y toca <em>«☆ Guardar Favorito»</em>.</p>
           <button class="btn-gold" id="btn-go-enoc">Abrir 1 Enoc ahora →</button>
         </div>
       `;
@@ -455,7 +675,7 @@
     }
     root.innerHTML = html;
     const ge = document.getElementById('btn-go-enoc');
-    if (ge) ge.onclick = () => openBook('1-enoc', 'enoc-1');
+    if (ge) ge.onclick = () => openBook('1-enoc', 'c1');
     root.querySelectorAll('[data-open-fav-b]').forEach(b => {
       b.onclick = () => openBook(b.dataset.openFavB, b.dataset.openFavC);
     });
@@ -463,8 +683,7 @@
       b.onclick = () => {
         state.favs = state.favs.filter(x => x.key !== b.dataset.delFav);
         localStorage.setItem(STORE_KEYS.favs, JSON.stringify(state.favs));
-        updateBadges();
-        render();
+        updateBadges(); render();
       };
     });
   }
@@ -475,7 +694,7 @@
       <div class="hero-banner">
         <div class="hero-eyebrow">RUTA GUIADA · 10 MINUTOS AL DÍA</div>
         <h2>Plan de Lectura de 30 Días (${state.planDone.length}/30 · ${pct}%)</h2>
-        <p>Recorre los textos más fascinantes del canon etíope paso a paso. Marca cada día al terminar y toca «Leer» para abrir directamente el pasaje del día.</p>
+        <p>Recorre los textos más fascinantes del canon etíope paso a paso. Marca cada día al terminar y toca «Leer» para abrir directamente el capítulo completo del día.</p>
       </div>
       ${PLAN30.map(([day, title, ref, bid, cid, tip]) => {
         const done = state.planDone.includes(day);
@@ -501,8 +720,7 @@
         if (chk.checked && !state.planDone.includes(d)) state.planDone.push(d);
         if (!chk.checked) state.planDone = state.planDone.filter(x => x !== d);
         localStorage.setItem(STORE_KEYS.plan, JSON.stringify(state.planDone));
-        updateBadges();
-        render();
+        updateBadges(); render();
       };
     });
     root.querySelectorAll('[data-plan-b]').forEach(btn => {
@@ -519,7 +737,7 @@
       return;
     }
     if (state.query.trim().length >= 2) {
-      renderSearchResults();
+      renderSearchView();
       return;
     }
     setNavActive(state.tab);
@@ -534,18 +752,18 @@
   const OB_STEPS = [
     {
       eyebrow: 'PASO 1 DE 3 · BIENVENIDO A TU BIBLIOTECA',
-      title: 'Los 88 Libros del Canon Etíope, listos en español',
-      body: 'Aquí tienes la biblioteca interactiva completa y los 8 archivos PDF (A4 y Carta) para leer desde el celular, tablet o impresos en casa, sin anuncios y para siempre.'
+      title: `88 Libros y ${fmtNum(STATS.total_chapters)} Capítulos completos en español`,
+      body: `Tienes acceso inmediato a más de ${fmtNum(STATS.total_verses)} versículos —incluyendo 1 Enoc completo (108 capítulos), Jubileos (50 capítulos), los 66 libros bíblicos íntegros, deuterocanónicos completos y 8 PDFs listos para descargar.`
     },
     {
       eyebrow: 'PASO 2 DE 3 · TU PRIMER DESCUBRIMIENTO EN 30 SEGUNDOS',
       title: 'Busca cualquier palabra o abre las Conexiones Ocultas',
-      body: 'Prueba escribir «Vigilantes» en la barra superior o entra en «Conexiones Ocultas» para ver el texto exacto de 1 Enoc 1:9 que citó Judas 1:14 y el relato detrás de Hebreos 11:37.'
+      body: 'Escribe «Vigilantes» o «Emzara» en la barra superior para buscar en toda la biblioteca, o abre «Conexiones Ocultas» para ver el texto íntegro de 1 Enoc 1:9 (citado en Judas 1:14) y el martirio detrás de Hebreos 11:37.'
     },
     {
       eyebrow: 'PASO 3 DE 3 · LECTURA A TU MEDIDA',
       title: 'Cambia entre Pergamino, Claro y Modo Oscuro',
-      body: 'Dentro de cada libro puedes ajustar el tamaño de letra (A− / A+), guardar pasajes en Favoritos con tus notas personales y usar «Soporte Rápido» arriba siempre que necesites ayuda.'
+      body: 'Dentro de cada libro puedes navegar capítulo por capítulo, ajustar el tamaño de letra (A− / A+), guardar Favoritos con tus notas personales y usar «Soporte Rápido» arriba siempre que necesites ayuda.'
     }
   ];
 
@@ -568,12 +786,14 @@
   function closeOnboarding(jumpToEnoc) {
     localStorage.setItem(STORE_KEYS.onboarded, '1');
     document.getElementById('onboarding-modal').classList.remove('open');
-    if (jumpToEnoc) openBook('1-enoc', 'enoc-1');
+    if (jumpToEnoc) openBook('1-enoc', 'c1');
   }
 
   // Event bindings
   document.getElementById('brand-home').onclick = () => {
-    state.activeBookId = null; state.query = ''; searchInput.value = ''; searchClear.classList.remove('show');
+    deepScanAbort++;
+    state.activeBookId = null; state.query = ''; state.deepResults = null; state.deepScanning = false;
+    searchInput.value = ''; searchClear.classList.remove('show');
     state.tab = 'biblioteca'; render();
   };
   document.getElementById('btn-cycle-theme').onclick = () => {
@@ -583,22 +803,30 @@
   };
   document.querySelectorAll('.nav-tab').forEach(btn => {
     btn.onclick = () => {
-      state.activeBookId = null; state.query = ''; searchInput.value = ''; searchClear.classList.remove('show');
+      deepScanAbort++;
+      state.activeBookId = null; state.query = ''; state.deepResults = null; state.deepScanning = false;
+      searchInput.value = ''; searchClear.classList.remove('show');
       state.tab = btn.dataset.tab; render();
     };
   });
   searchInput.addEventListener('input', () => {
+    deepScanAbort++;
     state.query = searchInput.value;
+    state.deepResults = null; state.deepScanning = false;
     state.activeBookId = null;
     searchClear.classList.toggle('show', state.query.length > 0);
     render();
   });
   searchClear.onclick = () => {
-    state.query = ''; searchInput.value = ''; searchClear.classList.remove('show'); render();
+    deepScanAbort++;
+    state.query = ''; state.deepResults = null; state.deepScanning = false;
+    searchInput.value = ''; searchClear.classList.remove('show'); render();
   };
   document.querySelectorAll('.chip[data-q]').forEach(ch => {
     ch.onclick = () => {
+      deepScanAbort++;
       state.query = ch.dataset.q;
+      state.deepResults = null; state.deepScanning = false;
       searchInput.value = ch.dataset.q;
       state.activeBookId = null;
       searchClear.classList.add('show');
@@ -620,69 +848,9 @@
   document.getElementById('btn-footer-tour').onclick = () => openOnboarding(0);
   supModal.onclick = (e) => { if (e.target === supModal) supModal.classList.remove('open'); };
 
-  // Preview mode hooks for crisp automated captures
-  const params = new URLSearchParams(window.location.search);
-  const preview = params.get('preview');
-  if (preview) {
-    localStorage.setItem(STORE_KEYS.onboarded, '1');
-    if (preview === 'home') {
-      state.theme = 'pergamino'; state.tab = 'biblioteca'; state.filter = 'todos';
-    } else if (preview === 'search') {
-      state.theme = 'pergamino';
-      state.query = params.get('q') || 'Vigilantes';
-      searchInput.value = state.query;
-      searchClear.classList.add('show');
-    } else if (preview === 'enoc') {
-      state.theme = 'pergamino'; state.fontSize = 15;
-      state.activeBookId = '1-enoc'; state.activeChapId = 'enoc-1';
-    } else if (preview === 'oscuro') {
-      state.theme = 'oscuro'; state.fontSize = 16;
-      state.activeBookId = 'jubileos'; state.activeChapId = 'jub-2';
-    } else if (preview === 'conexiones') {
-      state.theme = 'pergamino'; state.tab = 'conexiones';
-    } else if (preview === 'favoritos') {
-      state.theme = 'pergamino'; state.tab = 'favoritos';
-      state.favs = [
-        {
-          key: '1-enoc::enoc-1',
-          bookId: '1-enoc',
-          bookTitle: '1 Enoc (El Libro de Enoc)',
-          chapId: 'enoc-1',
-          chapTitle: 'I. Libro de los Vigilantes · Oráculo de Enoc (Caps. 1–5)',
-          quote: '1:9 — He aquí que viene el Señor con diez mil de sus santos, para ejecutar juicio sobre todos...',
-          note: 'Cita exacta que aparece en Judas 1:14–15. Confirmada en los manuscritos del Mar Muerto.',
-          savedAt: '22/12/2026'
-        },
-        {
-          key: 'jubileos::jub-2',
-          bookId: 'jubileos',
-          bookTitle: 'Libro de los Jubileos',
-          chapId: 'jub-2',
-          chapTitle: 'Los Nombres de las Esposas: Awan, Azura y Emzara (Cap. 4)',
-          quote: '4:33 — Y en el vigésimo quinto jubileo tomó Noé para sí una mujer, cuyo nombre era Emzara, hija de Rakeel...',
-          note: 'Dato clave que no aparece en Génesis: Emzara (esposa de Noé), Awan (Caín) y Azura (Set).',
-          savedAt: '22/12/2026'
-        },
-        {
-          key: 'ascension-isaias::isa-2',
-          bookId: 'ascension-isaias',
-          bookTitle: 'La Ascensión de Isaías',
-          chapId: 'isa-2',
-          chapTitle: 'Acusación de Balkira y el Martirio con la Sierra de Madera (Caps. 3–5)',
-          quote: '5:11 — Y lo aserraron con una sierra de madera; y mientras lo aserraban, Isaías no gritó ni lloró...',
-          note: 'Responde directamente a la mención de «aserrados» en Hebreos 11:37.',
-          savedAt: '22/12/2026'
-        }
-      ];
-    }
-  }
-
   applyPrefs();
   render();
-  if (preview === 'enoc') {
-    setTimeout(() => { window.scrollTo(0, 750); }, 80);
-  }
-  if (!preview && !localStorage.getItem(STORE_KEYS.onboarded)) {
+  if (!localStorage.getItem(STORE_KEYS.onboarded)) {
     openOnboarding(0);
   }
 })();
