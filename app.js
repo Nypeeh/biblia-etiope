@@ -74,7 +74,8 @@
     const nq = normalize(q).trim();
     if (!nq) return [];
     const results = [];
-    for (const book of ALL_BOOKS) {
+    const orderedBooks = [...ALL_BOOKS].sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.exclusive ? 1 : 0) - (a.exclusive ? 1 : 0) || a.num - b.num);
+    for (const book of orderedBooks) {
       let bookMatched = false;
       for (const ch of book.chapters) {
         for (const [vnum, vtext] of ch.verses) {
@@ -511,6 +512,8 @@
 
   function render() {
     updateBadges();
+    const searchBand = document.querySelector('.search-band');
+    if (searchBand) searchBand.style.display = state.activeBookId ? 'none' : '';
     if (state.activeBookId) {
       renderReader();
       return;
@@ -630,10 +633,10 @@
       searchInput.value = state.query;
       searchClear.classList.add('show');
     } else if (preview === 'enoc') {
-      state.theme = 'pergamino'; state.fontSize = 17;
-      state.activeBookId = '1-enoc'; state.activeChapId = 'enoc-2';
+      state.theme = 'pergamino'; state.fontSize = 15;
+      state.activeBookId = '1-enoc'; state.activeChapId = 'enoc-1';
     } else if (preview === 'oscuro') {
-      state.theme = 'oscuro'; state.fontSize = 18;
+      state.theme = 'oscuro'; state.fontSize = 16;
       state.activeBookId = 'jubileos'; state.activeChapId = 'jub-2';
     } else if (preview === 'conexiones') {
       state.theme = 'pergamino'; state.tab = 'conexiones';

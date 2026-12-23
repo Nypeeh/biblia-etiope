@@ -955,9 +955,25 @@ mark.hl {
 }
 
 @media (max-width: 640px) {
-  .brand-text h1 { font-size: 17px; }
-  .hero-banner h2 { font-size: 23px; }
-  .reading-paper { padding: 18px 15px; }
-  .reader-toolbar { top: 62px; }
+  .topbar-inner { padding: 10px 12px; gap: 8px; }
+  .brand-crest { width: 32px; height: 32px; font-size: 14px; }
+  .brand-text h1 { font-size: 15.5px; }
+  .brand-text span { font-size: 9.8px; letter-spacing: 0.8px; }
+  .btn-top { padding: 5px 8px; font-size: 11.5px; }
   .btn-top span.hide-sm { display: none; }
+  .hero-banner { padding: 15px 16px; }
+  .hero-banner h2 { font-size: 21px; }
+  .hero-banner p { font-size: 13.5px; margin-bottom: 10px; }
+  .hero-stat { font-size: 11.8px; padding: 5px 9px; }
+  .reading-paper { padding: 15px 14px; }
+  .reading-chapter-title { font-size: 21px; margin-bottom: 12px; padding-bottom: 9px; }
+  .reader-header { padding: 13px 15px; margin-bottom: 10px; }
+  .reader-header h2 { font-size: 23px; }
+  .reader-toolbar { top: 56px; padding: 8px 10px; gap: 6px; margin-bottom: 10px; }
+  .ctrl-btn { padding: 5px 8px; font-size: 11.8px; }
+  .verse-p { margin-bottom: 10px; line-height: 1.56; }
+  .hist-note { margin-top: 12px; padding: 11px 13px; }
+  .hist-note p { font-size: 13px; line-height: 1.46; }
+  .container { padding: 12px 12px 48px; }
+  .conn-grid, .books-grid { grid-template-columns: 1fr; }
 }
