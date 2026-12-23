@@ -1002,6 +1002,24 @@ mark.hl {
   justify-content: space-between;
   gap: 10px;
 }
+.footer-legal {
+  max-width: 1120px;
+  margin: 14px auto 0;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  text-align: left;
+  font-size: 11.8px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+.footer-legal a {
+  color: var(--burgundy);
+  font-weight: 600;
+  text-decoration: underline;
+}
+[data-theme="oscuro"] .footer-legal a {
+  color: var(--gold-bright);
+}
 
 @media (max-width: 640px) {
   .topbar-inner { padding: 10px 12px; gap: 8px; }

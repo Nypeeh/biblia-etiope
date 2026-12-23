@@ -1,6 +1,6 @@
 (function () {
   const CATALOG = (window.ETH_CATALOG || []).slice().sort((a, b) => a.num - b.num);
-  const STATS = window.ETH_STATS || { total_books: 88, full_text_books: 73, total_chapters: 1524, total_verses: 37863, total_words: 889811 };
+  const STATS = window.ETH_STATS || { total_books: 88, full_text_books: 72, synoptic_books: 16, total_chapters: 1524, total_verses: 37849, total_words: 889668 };
   const CONNECTIONS = window.ETH_CONNECTIONS || [];
   const PLAN30 = window.ETH_PLAN30 || [];
   const PDFS = window.ETH_PDFS || [];
@@ -329,9 +329,10 @@
       <div class="hero-banner">
         <div class="hero-eyebrow">~ ETHIOPICA · CANON DE LOS 88 LIBROS EN ESPAÑOL ~</div>
         <h2>Biblioteca Interactiva Completa · ${fmtNum(STATS.total_chapters)} Capítulos</h2>
-        <p>Lee y busca en español sobre <strong>${fmtNum(STATS.total_verses)} versículos</strong> (más de ${fmtNum(STATS.total_words)} palabras): los 66 libros canónicos íntegros, deuterocanónicos completos, <strong>1 Enoc (108 capítulos)</strong>, <strong>Jubileos (50 capítulos)</strong>, Ascensión de Isaías, 4 Baruc, 4 Esdras y textos propios de la tradición etíope.</p>
+        <p>Lee y busca en español sobre <strong>${fmtNum(STATS.total_verses)} versículos</strong> (más de ${fmtNum(STATS.total_words)} palabras): <strong>${STATS.full_text_books} libros con texto íntegro</strong> capítulo por capítulo (los 66 canónicos, deuterocanónicos completos, <strong>1 Enoc · 108 caps.</strong>, <strong>Jubileos · 50 caps.</strong>, 4 Baruc, 4 Esdras, Salmo 151 y Manasés) y <strong>${STATS.synoptic_books || (88 - STATS.full_text_books)} obras antiguas en edición comentada y sinóptica</strong> (incluyendo La Ascensión de Isaías, 1–3 Meqabyan y textos apostólicos en ge'ez).</p>
         <div class="hero-stats">
-          <div class="hero-stat"><strong>88</strong> Libros (${STATS.full_text_books} texto íntegro)</div>
+          <div class="hero-stat"><strong>${STATS.full_text_books}</strong> Libros íntegros</div>
+          <div class="hero-stat"><strong>${STATS.synoptic_books || (88 - STATS.full_text_books)}</strong> Comentados / sinópticos</div>
           <div class="hero-stat"><strong>${fmtNum(STATS.total_chapters)}</strong> Capítulos</div>
           <div class="hero-stat"><strong>${fmtNum(STATS.total_verses)}</strong> Versículos</div>
           <div class="hero-stat"><strong>8 PDFs</strong> A4 y Carta</div>
@@ -753,7 +754,7 @@
     {
       eyebrow: 'PASO 1 DE 3 · BIENVENIDO A TU BIBLIOTECA',
       title: `88 Libros y ${fmtNum(STATS.total_chapters)} Capítulos completos en español`,
-      body: `Tienes acceso inmediato a más de ${fmtNum(STATS.total_verses)} versículos —incluyendo 1 Enoc completo (108 capítulos), Jubileos (50 capítulos), los 66 libros bíblicos íntegros, deuterocanónicos completos y 8 PDFs listos para descargar.`
+      body: `Tienes acceso inmediato a 88 libros (${STATS.full_text_books} libros íntegros y ${STATS.synoptic_books || (88 - STATS.full_text_books)} comentados/sinópticos) con más de ${fmtNum(STATS.total_verses)} versículos —incluyendo 1 Enoc completo (108 capítulos), Jubileos (50 capítulos), los 66 libros bíblicos íntegros, deuterocanónicos completos y 8 PDFs listos para descargar.`
     },
     {
       eyebrow: 'PASO 2 DE 3 · TU PRIMER DESCUBRIMIENTO EN 30 SEGUNDOS',
