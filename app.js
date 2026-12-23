@@ -679,6 +679,9 @@
 
   applyPrefs();
   render();
+  if (preview === 'enoc') {
+    setTimeout(() => { window.scrollTo(0, 465); }, 80);
+  }
   if (!preview && !localStorage.getItem(STORE_KEYS.onboarded)) {
     openOnboarding(0);
   }
