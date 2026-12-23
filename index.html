@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="pergamino">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>La Biblia Etíope Completa · 88 Libros en Español</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="Volver al inicio">
+        <div class="brand-crest">88</div>
+        <div class="brand-text">
+          <h1>La Biblia Etíope Completa</h1>
+          <span>88 Libros · Edición en Español</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="btn-top" id="btn-cycle-theme" title="Cambiar tema de lectura">
+          <span id="theme-icon">☀</span> <span class="hide-sm" id="theme-label">Pergamino</span>
+        </button>
+        <button class="btn-top btn-support-top" id="btn-open-support">
+          ✦ <span>Soporte Rápido</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="search-band">
+    <div class="search-wrap">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Buscar en los 88 libros: Vigilantes, Nefilim, Enoc, Noé, Abismo, Isaías, Judas..." />
+        <button id="search-clear" class="search-clear" aria-label="Limpiar búsqueda">×</button>
+      </div>
+      <div class="quick-chips">
+        <span>Búsquedas rápidas:</span>
+        <button class="chip" data-q="Vigilantes">Vigilantes</button>
+        <button class="chip" data-q="Nefilim">Nefilim</button>
+        <button class="chip" data-q="Emzara">Emzara (Esposa de Noé)</button>
+        <button class="chip" data-q="Judas">Judas 1:14</button>
+        <button class="chip" data-q="aserrado">Isaías aserrado</button>
+        <button class="chip" data-q="Abismo">Abismo</button>
+      </div>
+    </div>
+  </section>
+
+  <nav class="nav-bar" aria-label="Navegación principal">
+    <div class="nav-inner">
+      <button class="nav-tab active" data-tab="biblioteca">Biblioteca <span class="nav-badge">88</span></button>
+      <button class="nav-tab" data-tab="conexiones">Conexiones Ocultas <span class="nav-badge">6</span></button>
+      <button class="nav-tab" data-tab="pdfs">Descargas PDF <span class="nav-badge">8</span></button>
+      <button class="nav-tab" data-tab="favoritos">Favoritos y Notas <span class="nav-badge" id="fav-count-badge">0</span></button>
+      <button class="nav-tab" data-tab="plan">Plan 30 Días <span class="nav-badge" id="plan-count-badge">0/30</span></button>
+    </div>
+  </nav>
+
+  <main class="container" id="app-root"></main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div><strong>La Biblia Etíope Completa · 88 Libros</strong> · Biblioteca Interactiva + Estación de PDFs (A4 y Carta)</div>
+      <div>
+        <button class="btn-outline" id="btn-footer-tour">Guía de 3 pasos</button>
+        <button class="btn-outline" id="btn-footer-support">Soporte Rápido</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Micro-onboarding 3 pasos -->
+  <div class="modal-backdrop" id="onboarding-modal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="step-dots" id="ob-dots">
+        <div class="step-dot active"></div>
+        <div class="step-dot"></div>
+        <div class="step-dot"></div>
+      </div>
+      <div id="ob-content"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px;gap:8px;">
+        <button class="btn-outline" id="ob-skip">Saltar guía</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-outline" id="ob-prev" style="display:none;">Anterior</button>
+          <button class="btn-gold" id="ob-next">Siguiente →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Soporte Rápido -->
+  <div class="modal-backdrop" id="support-modal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div style="font-size:12px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase;color:var(--gold);">AYUDA INMEDIATA · SIN ESPERAS</div>
+      <h3>¿Dudas con tu acceso, la app o los PDFs?</h3>
+      <p style="font-size:14.5px;line-height:1.5;color:var(--ink-soft);margin-top:0;">
+        Estamos aquí para que disfrutes tu biblioteca desde el primer minuto. Elige una solución instantánea:
+      </p>
+      <div style="display:flex;flex-direction:column;gap:9px;margin:14px 0;">
+        <div style="padding:11px 13px;background:var(--bg-soft);border-radius:10px;border:1px solid var(--border);font-size:13.8px;">
+          <strong>1. Descargar e imprimir en A4 o Carta:</strong> Abre la pestaña <em>Descargas PDF</em> arriba y toca tu tamaño de papel (A4 para Europa/Sudamérica o Carta para EE. UU./México).
+        </div>
+        <div style="padding:11px 13px;background:var(--bg-soft);border-radius:10px;border:1px solid var(--border);font-size:13.8px;">
+          <strong>2. Leer más cómodo en el celular:</strong> Dentro de cualquier libro toca <em>Oscuro</em> o <em>A+</em> para agrandar la letra; tu preferencia queda guardada automáticamente.
+        </div>
+        <div style="padding:11px 13px;background:var(--bg-soft);border-radius:10px;border:1px solid var(--border);font-size:13.8px;">
+          <strong>3. Guardar como app en tu teléfono:</strong> En el menú de tu navegador toca <em>«Añadir a pantalla de inicio»</em> para entrar siempre con un solo toque.
+        </div>
+        <div style="padding:11px 13px;background:var(--gold-soft);border-radius:10px;border:1px solid var(--gold);font-size:13.8px;">
+          <strong>4. Atención personal rápida:</strong> Si necesitas ayuda adicional, escríbenos a <strong>soporte@bibliaetiope.org</strong> indicando el correo de tu compra y te respondemos en menos de 24 horas.
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button class="btn-primary" id="btn-close-support">Entendido, volver a leer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="data-exclusive.js"></script>
+  <script src="data-catalog.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
